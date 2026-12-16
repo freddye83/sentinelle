@@ -1,3 +1,5 @@
+<img src="icon.svg" width="96" align="right">
+
 # Sentinelle 🛡️
 
 Intégration Home Assistant qui surveille les tentatives de connexion à vos services publiés sur Internet, les localise et les affiche sur un planisphère, avec des alertes.
@@ -52,9 +54,13 @@ title: Sécurité · Tentatives de connexion
 max_rows: 12          # lignes du tableau
 show_local: true      # montrer le réseau local dans le tableau
 recent_hours: 24      # point orange si plus récent que ça
+zoom: world           # cadrage de départ : world, auto, europe, france, home
+zoom_controls: true   # boutons +, − et ⟲ sur le planisphère
 colors:               # facultatif : couleur par service
   Ubooquity: "#f9c74f"
 ```
+
+**Zoom** : boutons +, − et ⟲, double-clic pour zoomer sur un point, glisser pour se déplacer, Ctrl + molette sur ordinateur et pincement sur mobile. Le cadrage `auto` englobe la maison et toutes les tentatives extérieures.
 
 ## Prérequis qui restent manuels
 

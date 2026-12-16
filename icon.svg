@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <clipPath id="s"><path d="M128 14 L224 50 V124 C224 184 184 226 128 244 C72 226 32 184 32 124 V50 Z"/></clipPath>
+    <radialGradient id="sw" cx="128" cy="134" r="110" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#06d6a0" stop-opacity=".9"/><stop offset="1" stop-color="#06d6a0" stop-opacity="0"/></radialGradient>
+  </defs>
+  <path d="M128 14 L224 50 V124 C224 184 184 226 128 244 C72 226 32 184 32 124 V50 Z" fill="#0b1622"/>
+  <g clip-path="url(#s)" fill="none" stroke="#06d6a0" stroke-opacity=".55" stroke-width="5">
+    <circle cx="128" cy="134" r="30"/><circle cx="128" cy="134" r="62"/><circle cx="128" cy="134" r="94"/>
+    <path d="M128 20 V250 M20 134 H236" stroke-opacity=".3"/>
+    <path d="M128 134 L128 24 A110 110 0 0 1 220 80 Z" fill="url(#sw)" stroke="none"/>
+  </g>
+  <circle cx="128" cy="134" r="8" fill="#06d6a0"/>
+  <circle cx="176" cy="86" r="13" fill="#ef476f"/>
+  <circle cx="176" cy="86" r="22" fill="none" stroke="#ef476f" stroke-width="4" stroke-opacity=".6"/>
+  <path d="M128 14 L224 50 V124 C224 184 184 226 128 244 C72 226 32 184 32 124 V50 Z" fill="none" stroke="#06d6a0" stroke-width="9"/>
+</svg>
