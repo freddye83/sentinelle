@@ -1,0 +1,14 @@
+{
+  "domain": "sentinelle",
+  "name": "Sentinelle",
+  "codeowners": ["@freddye83"],
+  "config_flow": true,
+  "dependencies": ["http", "frontend", "persistent_notification", "websocket_api"],
+  "documentation": "https://github.com/freddye83/sentinelle",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/freddye83/sentinelle/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

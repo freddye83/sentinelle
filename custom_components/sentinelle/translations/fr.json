@@ -1,0 +1,181 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Sentinelle · Réglages",
+        "description": "Surveillance des tentatives de connexion. Vous pourrez ajouter Jellyfin, Bitwarden ou d'autres journaux ensuite, via le bouton Configurer.",
+        "data": {
+          "local_networks": "Réseaux locaux",
+          "vpn_networks": "Réseaux VPN",
+          "ignored_ips": "Adresses ou plages ignorées",
+          "notify_entities": "Entités de notification",
+          "notify_service": "Service de notification (ancien format)",
+          "notify_throttle_minutes": "Délai entre deux alertes pour une même IP",
+          "history_size": "Nombre de tentatives conservées",
+          "watch_homeassistant": "Surveiller Home Assistant"
+        },
+        "data_description": {
+          "local_networks": "Plages CIDR considérées comme locales, ex. 192.168.0.0/24. Pas de géolocalisation ni d'alerte.",
+          "vpn_networks": "Plages de votre VPN, ex. 192.168.27.0/24 pour WireGuard de la Freebox.",
+          "ignored_ips": "Adresses totalement ignorées (supervision, sondes…).",
+          "notify_entities": "Ex. une entité Telegram ou mobile_app. Laisser vide pour aucune alerte.",
+          "notify_service": "Si votre notification n'est pas une entité : ex. notify.telegram_maison.",
+          "notify_throttle_minutes": "Les bannissements sont toujours signalés.",
+          "watch_homeassistant": "Échecs de connexion et IP bannies par HA."
+        }
+      }
+    },
+    "error": {
+      "invalid_network": "Une des plages n'est pas valide (format attendu 192.168.0.0/24 ou 1.2.3.4).",
+      "invalid_service": "Format attendu : notify.nom_du_service.",
+      "cannot_connect": "Impossible de joindre le serveur.",
+      "invalid_auth": "Clé API refusée.",
+      "file_not_found": "Fichier introuvable. Vérifiez le stockage réseau dans Paramètres > Système > Stockage.",
+      "file_not_readable": "Fichier illisible (droits d'accès).",
+      "invalid_regex": "Expression régulière invalide."
+    },
+    "abort": {
+      "single_instance_allowed": "Sentinelle est déjà configurée."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Sentinelle",
+        "menu_options": {
+          "general": "Réglages généraux",
+          "add_homeassistant": "Ajouter Home Assistant",
+          "add_jellyfin": "Ajouter Jellyfin (API)",
+          "add_vaultwarden": "Ajouter Bitwarden / Vaultwarden (journal)",
+          "add_logfile": "Ajouter un autre journal",
+          "remove_source": "Retirer des sources"
+        }
+      },
+      "general": {
+        "title": "Réglages généraux",
+        "data": {
+          "local_networks": "Réseaux locaux",
+          "vpn_networks": "Réseaux VPN",
+          "ignored_ips": "Adresses ou plages ignorées",
+          "notify_entities": "Entités de notification",
+          "notify_service": "Service de notification (ancien format)",
+          "notify_throttle_minutes": "Délai entre deux alertes pour une même IP",
+          "history_size": "Nombre de tentatives conservées"
+        },
+        "data_description": {
+          "local_networks": "Plages CIDR considérées comme locales, ex. 192.168.0.0/24. Pas de géolocalisation ni d'alerte.",
+          "vpn_networks": "Plages de votre VPN, ex. 192.168.27.0/24 pour WireGuard de la Freebox.",
+          "ignored_ips": "Adresses totalement ignorées (supervision, sondes…).",
+          "notify_entities": "Ex. une entité Telegram ou mobile_app. Laisser vide pour aucune alerte.",
+          "notify_service": "Si votre notification n'est pas une entité : ex. notify.telegram_maison.",
+          "notify_throttle_minutes": "Les bannissements sont toujours signalés."
+        }
+      },
+      "add_jellyfin": {
+        "title": "Jellyfin",
+        "description": "Créez une clé dans Jellyfin : Tableau de bord > Clés API. Déclarez aussi votre reverse proxy dans Tableau de bord > Réseau > Proxys connus, sinon Jellyfin verra l'IP du proxy.",
+        "data": {
+          "name": "Nom affiché",
+          "scan_interval": "Intervalle de lecture",
+          "url": "Adresse de Jellyfin",
+          "api_key": "Clé API",
+          "verify_ssl": "Vérifier le certificat"
+        }
+      },
+      "add_vaultwarden": {
+        "title": "Bitwarden / Vaultwarden",
+        "description": "Le conteneur doit écrire son journal dans un fichier (LOG_FILE, LOG_LEVEL=warn) accessible depuis HA, par exemple via un stockage réseau monté dans /share.",
+        "data": {
+          "name": "Nom affiché",
+          "scan_interval": "Intervalle de lecture",
+          "path": "Chemin du fichier journal"
+        }
+      },
+      "add_logfile": {
+        "title": "Autre journal",
+        "description": "Chaque ligne qui correspond à l'expression est comptée comme un échec. Utilisez un groupe nommé (?P<ip>…) pour l'adresse. Valeur proposée : journal de Jellyfin.",
+        "data": {
+          "name": "Nom affiché",
+          "scan_interval": "Intervalle de lecture",
+          "path": "Chemin du fichier journal",
+          "regex": "Expression régulière"
+        }
+      },
+      "remove_source": {
+        "title": "Retirer des sources",
+        "data": {
+          "sources": "Sources à retirer"
+        }
+      }
+    },
+    "error": {
+      "invalid_network": "Une des plages n'est pas valide (format attendu 192.168.0.0/24 ou 1.2.3.4).",
+      "invalid_service": "Format attendu : notify.nom_du_service.",
+      "cannot_connect": "Impossible de joindre le serveur.",
+      "invalid_auth": "Clé API refusée.",
+      "file_not_found": "Fichier introuvable. Vérifiez le stockage réseau dans Paramètres > Système > Stockage.",
+      "file_not_readable": "Fichier illisible (droits d'accès).",
+      "invalid_regex": "Expression régulière invalide."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "external_24h": {
+        "name": "Tentatives extérieures 24 h"
+      },
+      "external_7d": {
+        "name": "Tentatives extérieures 7 jours"
+      },
+      "countries": {
+        "name": "Pays d'origine"
+      },
+      "banned": {
+        "name": "IP bannies"
+      },
+      "local_7d": {
+        "name": "Tentatives locales 7 jours"
+      },
+      "last_attempt": {
+        "name": "Dernière tentative extérieure"
+      }
+    },
+    "switch": {
+      "alerts": {
+        "name": "Alertes"
+      }
+    },
+    "button": {
+      "reset_history": {
+        "name": "Vider l'historique"
+      }
+    }
+  },
+  "services": {
+    "reset_history": {
+      "name": "Vider l'historique",
+      "description": "Vide l'historique affiché. Les bannissements de HA ne sont pas levés."
+    },
+    "record_attempt": {
+      "name": "Enregistrer une tentative",
+      "description": "Ajoute une tentative venant d'une autre source (automatisation, syslog…).",
+      "fields": {
+        "ip": {
+          "name": "IP",
+          "description": "Adresse de l'attaquant."
+        },
+        "service": {
+          "name": "Service",
+          "description": "Service visé."
+        },
+        "reason": {
+          "name": "Motif",
+          "description": "failed, banned, 2fa, admin"
+        },
+        "host": {
+          "name": "Hôte",
+          "description": "Nom d'hôte visé (facultatif)."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,25 @@
+reset_history:
+record_attempt:
+  fields:
+    ip:
+      required: true
+      example: "203.0.113.5"
+      selector:
+        text:
+    service:
+      example: "DSM"
+      default: "Manuel"
+      selector:
+        text:
+    reason:
+      default: failed
+      selector:
+        select:
+          options:
+            - failed
+            - banned
+            - 2fa
+            - admin
+    host:
+      selector:
+        text:

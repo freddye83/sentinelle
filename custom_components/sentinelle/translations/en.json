@@ -1,0 +1,181 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Sentinelle · Settings",
+        "description": "Login attempt monitoring. You can add Jellyfin, Vaultwarden or other logs later through Configure.",
+        "data": {
+          "local_networks": "Local networks",
+          "vpn_networks": "VPN networks",
+          "ignored_ips": "Ignored addresses or ranges",
+          "notify_entities": "Notification entities",
+          "notify_service": "Notify service (legacy)",
+          "notify_throttle_minutes": "Delay between alerts for the same IP",
+          "history_size": "Attempts kept in history",
+          "watch_homeassistant": "Monitor Home Assistant"
+        },
+        "data_description": {
+          "local_networks": "CIDR ranges treated as local. No geolocation, no alert.",
+          "vpn_networks": "Your VPN ranges, e.g. 10.6.0.0/24.",
+          "ignored_ips": "Addresses fully ignored (monitoring, probes…).",
+          "notify_entities": "E.g. a Telegram or mobile_app entity. Empty for no alerts.",
+          "notify_service": "If your notifier isn't an entity: e.g. notify.telegram_home.",
+          "notify_throttle_minutes": "Bans are always reported.",
+          "watch_homeassistant": "Failed logins and IPs banned by HA."
+        }
+      }
+    },
+    "error": {
+      "invalid_network": "One of the ranges is invalid (expected 192.168.0.0/24 or 1.2.3.4).",
+      "invalid_service": "Expected format: notify.service_name.",
+      "cannot_connect": "Cannot connect to the server.",
+      "invalid_auth": "API key rejected.",
+      "file_not_found": "File not found. Check network storage in Settings > System > Storage.",
+      "file_not_readable": "File not readable (permissions).",
+      "invalid_regex": "Invalid regular expression."
+    },
+    "abort": {
+      "single_instance_allowed": "Sentinelle is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Sentinelle",
+        "menu_options": {
+          "general": "General settings",
+          "add_homeassistant": "Add Home Assistant",
+          "add_jellyfin": "Add Jellyfin (API)",
+          "add_vaultwarden": "Add Vaultwarden (log file)",
+          "add_logfile": "Add another log file",
+          "remove_source": "Remove sources"
+        }
+      },
+      "general": {
+        "title": "General settings",
+        "data": {
+          "local_networks": "Local networks",
+          "vpn_networks": "VPN networks",
+          "ignored_ips": "Ignored addresses or ranges",
+          "notify_entities": "Notification entities",
+          "notify_service": "Notify service (legacy)",
+          "notify_throttle_minutes": "Delay between alerts for the same IP",
+          "history_size": "Attempts kept in history"
+        },
+        "data_description": {
+          "local_networks": "CIDR ranges treated as local. No geolocation, no alert.",
+          "vpn_networks": "Your VPN ranges, e.g. 10.6.0.0/24.",
+          "ignored_ips": "Addresses fully ignored (monitoring, probes…).",
+          "notify_entities": "E.g. a Telegram or mobile_app entity. Empty for no alerts.",
+          "notify_service": "If your notifier isn't an entity: e.g. notify.telegram_home.",
+          "notify_throttle_minutes": "Bans are always reported."
+        }
+      },
+      "add_jellyfin": {
+        "title": "Jellyfin",
+        "description": "Create a key in Jellyfin: Dashboard > API Keys. Also declare your reverse proxy under Dashboard > Networking > Known proxies.",
+        "data": {
+          "name": "Display name",
+          "scan_interval": "Polling interval",
+          "url": "Jellyfin URL",
+          "api_key": "API key",
+          "verify_ssl": "Verify certificate"
+        }
+      },
+      "add_vaultwarden": {
+        "title": "Bitwarden / Vaultwarden",
+        "description": "The container must log to a file (LOG_FILE, LOG_LEVEL=warn) reachable from HA, e.g. a network storage mounted in /share.",
+        "data": {
+          "name": "Display name",
+          "scan_interval": "Polling interval",
+          "path": "Log file path"
+        }
+      },
+      "add_logfile": {
+        "title": "Other log file",
+        "description": "Each matching line counts as a failure. Use a named group (?P<ip>…) for the address. Default: Jellyfin log format.",
+        "data": {
+          "name": "Display name",
+          "scan_interval": "Polling interval",
+          "path": "Log file path",
+          "regex": "Regular expression"
+        }
+      },
+      "remove_source": {
+        "title": "Remove sources",
+        "data": {
+          "sources": "Sources to remove"
+        }
+      }
+    },
+    "error": {
+      "invalid_network": "One of the ranges is invalid (expected 192.168.0.0/24 or 1.2.3.4).",
+      "invalid_service": "Expected format: notify.service_name.",
+      "cannot_connect": "Cannot connect to the server.",
+      "invalid_auth": "API key rejected.",
+      "file_not_found": "File not found. Check network storage in Settings > System > Storage.",
+      "file_not_readable": "File not readable (permissions).",
+      "invalid_regex": "Invalid regular expression."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "external_24h": {
+        "name": "External attempts 24h"
+      },
+      "external_7d": {
+        "name": "External attempts 7 days"
+      },
+      "countries": {
+        "name": "Countries"
+      },
+      "banned": {
+        "name": "Banned IPs"
+      },
+      "local_7d": {
+        "name": "Local attempts 7 days"
+      },
+      "last_attempt": {
+        "name": "Last external attempt"
+      }
+    },
+    "switch": {
+      "alerts": {
+        "name": "Alerts"
+      }
+    },
+    "button": {
+      "reset_history": {
+        "name": "Clear history"
+      }
+    }
+  },
+  "services": {
+    "reset_history": {
+      "name": "Clear history",
+      "description": "Clears the displayed history. HA bans are not lifted."
+    },
+    "record_attempt": {
+      "name": "Record an attempt",
+      "description": "Adds an attempt from another source (automation, syslog…).",
+      "fields": {
+        "ip": {
+          "name": "IP",
+          "description": "Attacker address."
+        },
+        "service": {
+          "name": "Service",
+          "description": "Targeted service."
+        },
+        "reason": {
+          "name": "Reason",
+          "description": "failed, banned, 2fa, admin"
+        },
+        "host": {
+          "name": "Host",
+          "description": "Target hostname (optional)."
+        }
+      }
+    }
+  }
+}

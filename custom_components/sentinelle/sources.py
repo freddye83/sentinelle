@@ -1,0 +1,299 @@
+"""Sources de tentatives : Home Assistant, Jellyfin (API) et fichiers journaux."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from datetime import datetime, timedelta
+import ipaddress
+import logging
+import os
+import re
+from typing import TYPE_CHECKING, Any
+
+
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.util import dt as dt_util
+
+from .const import (
+    CONF_API_KEY,
+    CONF_PATH,
+    CONF_REGEX,
+    CONF_SCAN_INTERVAL,
+    CONF_SOURCE_ID,
+    CONF_SOURCE_NAME,
+    CONF_SOURCE_TYPE,
+    CONF_URL,
+    CONF_VERIFY_SSL,
+    DEFAULT_SCAN_INTERVAL,
+    REASON_2FA,
+    REASON_ADMIN,
+    REASON_BANNED,
+    SOURCE_HOMEASSISTANT,
+    SOURCE_JELLYFIN,
+    SOURCE_LOGFILE,
+    SOURCE_VAULTWARDEN,
+)
+
+if TYPE_CHECKING:
+    from .manager import SentinelleManager
+
+_LOGGER = logging.getLogger(__name__)
+
+_IP_TOKEN = re.compile(r"[0-9A-Fa-f:.]{3,}")
+_LOG_TS = re.compile(r"(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2})")
+MAX_READ = 2 * 1024 * 1024  # 2 Mo lus au maximum par passage
+
+
+def find_ip(text: str) -> str | None:
+    """Trouve la première adresse IP valide dans un texte."""
+    for token in _IP_TOKEN.findall(text or ""):
+        token = token.strip(".:")
+        # Retire un éventuel port (1.2.3.4:5678)
+        if token.count(".") == 3 and token.count(":") == 1:
+            token = token.split(":")[0]
+        try:
+            return str(ipaddress.ip_address(token))
+        except ValueError:
+            continue
+    return None
+
+
+class Source:
+    """Source générique."""
+
+    def __init__(
+        self, hass: HomeAssistant, manager: SentinelleManager, conf: dict[str, Any]
+    ) -> None:
+        self.hass = hass
+        self.manager = manager
+        self.conf = conf
+        self.id: str = conf[CONF_SOURCE_ID]
+        self.name: str = conf.get(CONF_SOURCE_NAME) or conf[CONF_SOURCE_TYPE]
+        self._unsubs: list[CALLBACK_TYPE] = []
+
+    @property
+    def state(self) -> dict[str, Any]:
+        return self.manager.source_state.setdefault(self.id, {})
+
+    async def async_start(self) -> None:
+        """Démarre l'écoute."""
+
+    def _start_polling(self, func: Callable[[], Any]) -> None:
+        interval = timedelta(
+            seconds=int(self.conf.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
+        )
+
+        async def _tick(_now: datetime) -> None:
+            try:
+                await func()
+            except Exception:  # noqa: BLE001
+                _LOGGER.exception("Erreur dans la source %s", self.name)
+
+        self._unsubs.append(async_track_time_interval(self.hass, _tick, interval))
+        self.hass.async_create_background_task(_tick(dt_util.utcnow()), f"sentinelle {self.id}")
+
+    @callback
+    def async_stop(self) -> None:
+        while self._unsubs:
+            self._unsubs.pop()()
+
+
+# --------------------------------------------------------------------------- HA
+class HomeAssistantSource(Source):
+    """Échecs de connexion et bannissements de Home Assistant lui-même."""
+
+    async def async_start(self) -> None:
+        from homeassistant.components import persistent_notification as pn
+
+        self._unsubs.append(pn.async_register_callback(self.hass, self._on_notification))
+        self._start_polling(self._sync_bans)
+
+    @callback
+    def _on_notification(self, update_type: Any, notifications: dict[str, Any]) -> None:
+        if str(update_type) not in ("added", "updated"):
+            return
+        for notif_id, notif in notifications.items():
+            if notif_id not in ("http-login", "ip-ban"):
+                continue
+            message = notif.get("message", "")
+            # « ... from host (1.2.3.4). » : l'IP est entre parenthèses
+            inside = re.search(r"\(([^)]+)\)", message)
+            ip = find_ip(inside.group(1)) if inside else None
+            ip = ip or find_ip(message)
+            if not ip:
+                continue
+            reason = REASON_BANNED if notif_id == "ip-ban" else "failed"
+            self.hass.async_create_task(
+                self.manager.async_record(ip, self.name, reason, source_id=self.id)
+            )
+            if notif_id == "ip-ban":
+                self.hass.async_create_task(self._sync_bans())
+
+    async def _sync_bans(self) -> None:
+        path = self.hass.config.path("ip_bans.yaml")
+
+        def _read() -> dict[str, str] | None:
+            if not os.path.exists(path):
+                return {}
+            from homeassistant.util.yaml import load_yaml
+
+            data = load_yaml(path) or {}
+            return {
+                str(ip): str((v or {}).get("banned_at") or "")
+                for ip, v in data.items()
+            }
+
+        try:
+            bans = await self.hass.async_add_executor_job(_read)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Lecture de ip_bans.yaml impossible : %s", err)
+            return
+        if bans is not None:
+            self.manager.async_set_banned(bans)
+
+
+# --------------------------------------------------------------------- Jellyfin
+class JellyfinSource(Source):
+    """Lit le journal d'activité de Jellyfin par son API (sans partage réseau)."""
+
+    async def async_start(self) -> None:
+        self._start_polling(self._poll)
+
+    async def _poll(self) -> None:
+        entries = await fetch_jellyfin_entries(
+            self.hass, self.conf[CONF_URL], self.conf[CONF_API_KEY],
+            self.conf.get(CONF_VERIFY_SSL, True),
+        )
+        failed = [e for e in entries if e.get("Type") == "AuthenticationFailed"]
+        last_id = self.state.get("last_id")
+        if last_id is None:
+            # Premier passage : on ne rejoue pas l'historique existant
+            self.state["last_id"] = max((e.get("Id", 0) for e in entries), default=0)
+            self.manager.async_schedule_save()
+            return
+        new = sorted(
+            (e for e in failed if e.get("Id", 0) > last_id), key=lambda e: e["Id"]
+        )
+        if entries:
+            self.state["last_id"] = max(last_id, max(e.get("Id", 0) for e in entries))
+            self.manager.async_schedule_save()
+        for entry in new:
+            ip = find_ip(entry.get("ShortOverview", "")) or find_ip(entry.get("Overview", ""))
+            if not ip:
+                continue
+            when = dt_util.parse_datetime(entry.get("Date", "")) or dt_util.utcnow()
+            await self.manager.async_record(ip, self.name, "failed", when=when, source_id=self.id)
+
+
+async def fetch_jellyfin_entries(
+    hass: HomeAssistant, url: str, api_key: str, verify_ssl: bool = True
+) -> list[dict[str, Any]]:
+    """Récupère les 100 dernières entrées du journal d'activité de Jellyfin."""
+    session = async_get_clientsession(hass, verify_ssl=verify_ssl)
+    headers = {
+        "Authorization": f'MediaBrowser Token="{api_key}"',
+        "X-Emby-Token": api_key,
+    }
+    async with asyncio.timeout(15):
+        resp = await session.get(
+            f"{url.rstrip('/')}/System/ActivityLog/Entries",
+            params={"startIndex": 0, "limit": 100},
+            headers=headers,
+        )
+        resp.raise_for_status()
+        data = await resp.json()
+    return data.get("Items", [])
+
+
+# ------------------------------------------------------------------ Journaux
+VAULTWARDEN_RULES: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"Invalid admin token", re.I), REASON_ADMIN),
+    (re.compile(r"TOTP|two.?factor|2FA|email code|Duo|Yubi|WebAuthn", re.I), REASON_2FA),
+    (re.compile(r"Username or password is incorrect", re.I), "failed"),
+    (re.compile(r"\[ERROR\].*IP: ", re.I), "failed"),
+]
+JELLYFIN_LOG_REGEX = r"Authentication request for .* has been denied \(IP: (?P<ip>[^)]+)\)"
+
+
+class LogFileSource(Source):
+    """Suit un fichier journal (Vaultwarden ou n'importe quel service)."""
+
+    def __init__(self, hass, manager, conf) -> None:
+        super().__init__(hass, manager, conf)
+        if conf[CONF_SOURCE_TYPE] == SOURCE_VAULTWARDEN:
+            self.rules = VAULTWARDEN_RULES
+        else:
+            self.rules = [(re.compile(conf[CONF_REGEX]), "failed")]
+
+    async def async_start(self) -> None:
+        self._start_polling(self._poll)
+
+    def _read_new_lines(self) -> list[str]:
+        path = self.conf[CONF_PATH]
+        try:
+            st = os.stat(path)
+        except OSError as err:
+            if not self.state.get("missing"):
+                _LOGGER.warning("Journal introuvable pour %s : %s", self.name, err)
+                self.state["missing"] = True
+            return []
+        self.state.pop("missing", None)
+        offset = self.state.get("offset")
+        if offset is None:
+            # Premier passage : on part de la fin du fichier
+            self.state.update(offset=st.st_size, inode=st.st_ino)
+            return []
+        if st.st_ino != self.state.get("inode") or st.st_size < offset:
+            offset = 0  # fichier tourné ou tronqué
+        if st.st_size - offset > MAX_READ:
+            offset = st.st_size - MAX_READ
+        with open(path, "rb") as fh:
+            fh.seek(offset)
+            chunk = fh.read()
+        # Ne garde que les lignes complètes
+        end = chunk.rfind(b"\n") + 1
+        self.state.update(offset=offset + end, inode=st.st_ino)
+        return chunk[:end].decode("utf-8", "replace").splitlines()
+
+    async def _poll(self) -> None:
+        lines = await self.hass.async_add_executor_job(self._read_new_lines)
+        self.manager.async_schedule_save()
+        for line in lines:
+            reason = None
+            ip = None
+            for pattern, rule_reason in self.rules:
+                match = pattern.search(line)
+                if not match:
+                    continue
+                reason = rule_reason
+                if named := match.groupdict().get("ip"):
+                    ip = find_ip(named)
+                elif "IP:" in line:
+                    ip = find_ip(line.rsplit("IP:", 1)[1])
+                else:
+                    ip = find_ip(line[match.start() :])
+                break
+            if not reason or not ip:
+                continue
+            when = None
+            if ts := _LOG_TS.search(line):
+                parsed = dt_util.parse_datetime(ts.group(1).replace(" ", "T"))
+                if parsed and parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=dt_util.get_default_time_zone())
+                when = parsed
+            await self.manager.async_record(ip, self.name, reason, when=when, source_id=self.id)
+
+
+SOURCE_CLASSES: dict[str, type[Source]] = {
+    SOURCE_HOMEASSISTANT: HomeAssistantSource,
+    SOURCE_JELLYFIN: JellyfinSource,
+    SOURCE_VAULTWARDEN: LogFileSource,
+    SOURCE_LOGFILE: LogFileSource,
+}
+
+
+def build_source(hass: HomeAssistant, manager: SentinelleManager, conf: dict[str, Any]) -> Source:
+    return SOURCE_CLASSES[conf[CONF_SOURCE_TYPE]](hass, manager, conf)
