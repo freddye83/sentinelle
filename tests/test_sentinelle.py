@@ -106,9 +106,13 @@ async def test_options_logfile_vaultwarden(hass: HomeAssistant, tmp_path, aiocli
 
 
 async def test_jellyfin_source(hass: HomeAssistant, tmp_path, aioclient_mock):
-    url = "http://jf:8096/System/ActivityLog/Entries"
-    aioclient_mock.get(url, json={"Items": [{"Id": 5, "Type": "SessionStarted"}]})
-    aioclient_mock.get("https://ipwho.is/1.1.1.1?lang=fr", json=GEO)
+    base = "http://jf:8096/System/Logs"
+    head = b"[2026-12-16 10:00:00.000 +01:00] [INF] [1] Main: Jellyfin started\n"
+    aioclient_mock.get(base, json=[
+        {"Name": "log_20261215.log", "Size": 10, "DateModified": "2026-12-15T23:59:00Z"},
+        {"Name": "log_20261216.log", "Size": len(head), "DateModified": "2026-12-16T10:00:00Z"},
+    ])
+    aioclient_mock.get(base + "/Log", params={"name": "log_20261216.log"}, content=head)
     with patch("custom_components.sentinelle.add_extra_js_url"):
         entry = await _setup(hass, tmp_path)
         result = await hass.config_entries.options.async_init(entry.entry_id)
@@ -120,15 +124,21 @@ async def test_jellyfin_source(hass: HomeAssistant, tmp_path, aioclient_mock):
     entry = hass.config_entries.async_get_entry(entry.entry_id)
     source = [s for s in entry.runtime_data.sources if s.conf["type"] == "jellyfin"][0]
     await source._poll()
-    assert source.state["last_id"] == 5
+    assert source.state == {"log_name": "log_20261216.log", "offset": len(head)}
+
+    body = head + (
+        b"[2026-12-16 10:05:00.000 +01:00] [INF] [42] Jellyfin.Server.Implementations.Users.UserManager: "
+        b"Authentication request for eric has been denied (IP: \"1.1.1.1\").\n"
+        b"[2026-12-16 10:05:01.000 +01:00] [INF] [42] Other: nothing\n"
+        b"[2026-12-16 10:05:02.000 +01:00] [INF] [42] partial line without newline"
+    )
     aioclient_mock.clear_requests()
+    aioclient_mock.get(base, json=[{"Name": "log_20261216.log", "Size": len(body), "DateModified": "2026-12-16T10:05:02Z"}])
+    aioclient_mock.get(base + "/Log", params={"name": "log_20261216.log"}, content=body)
     aioclient_mock.get("https://ipwho.is/1.1.1.1?lang=fr", json=GEO)
-    aioclient_mock.get(url, json={"Items": [
-        {"Id": 7, "Type": "AuthenticationFailed", "ShortOverview": "Adresse IP : 1.1.1.1", "Date": "2026-12-16T10:00:00.0000000Z"},
-        {"Id": 6, "Type": "SessionStarted"},
-        {"Id": 4, "Type": "AuthenticationFailed", "ShortOverview": "IP address: 1.0.0.1"},
-    ]})
     await source._poll()
     manager = entry.runtime_data.manager
-    assert [(a["ip"], a["service"]) for a in manager.attempts] == [("1.1.1.1", "Jellyfin")]
-    assert source.state["last_id"] == 7
+    assert [(a["ip"], a["service"], a["reason"]) for a in manager.attempts] == [("1.1.1.1", "Jellyfin", "failed")]
+    assert source.state["offset"] == body.rfind(b"\n") + 1
+    await source._poll()
+    assert len(manager.attempts) == 1

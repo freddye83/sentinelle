@@ -157,55 +157,99 @@ class HomeAssistantSource(Source):
 
 # --------------------------------------------------------------------- Jellyfin
 class JellyfinSource(Source):
-    """Lit le journal d'activité de Jellyfin par son API (sans partage réseau)."""
+    """Lit le journal serveur de Jellyfin par son API (sans partage réseau).
+
+    Jellyfin n'inscrit pas les mauvais mots de passe dans son journal
+    d'activité : seule la ligne « Authentication request for … has been
+    denied (IP: …) » de son fichier journal les signale. L'API
+    /System/Logs permet de lire ce fichier à distance.
+    """
 
     async def async_start(self) -> None:
         self._start_polling(self._poll)
 
     async def _poll(self) -> None:
-        entries = await fetch_jellyfin_entries(
-            self.hass, self.conf[CONF_URL], self.conf[CONF_API_KEY],
-            self.conf.get(CONF_VERIFY_SSL, True),
-        )
-        failed = [e for e in entries if e.get("Type") == "AuthenticationFailed"]
-        last_id = self.state.get("last_id")
-        if last_id is None:
+        api = JellyfinApi(self.hass, self.conf[CONF_URL], self.conf[CONF_API_KEY], self.conf.get(CONF_VERIFY_SSL, True))
+        files = await api.async_log_files()
+        if not files:
+            return
+        newest = files[0]
+        name, offset = self.state.get("log_name"), self.state.get("offset")
+        if name is None or offset is None:
             # Premier passage : on ne rejoue pas l'historique existant
-            self.state["last_id"] = max((e.get("Id", 0) for e in entries), default=0)
+            self.state.update(log_name=newest["Name"], offset=int(newest.get("Size") or 0))
             self.manager.async_schedule_save()
             return
-        new = sorted(
-            (e for e in failed if e.get("Id", 0) > last_id), key=lambda e: e["Id"]
-        )
-        if entries:
-            self.state["last_id"] = max(last_id, max(e.get("Id", 0) for e in entries))
-            self.manager.async_schedule_save()
-        for entry in new:
-            ip = find_ip(entry.get("ShortOverview", "")) or find_ip(entry.get("Overview", ""))
-            if not ip:
+
+        lines: list[str] = []
+        names = [f["Name"] for f in files]
+        if name != newest["Name"]:
+            # Changement de fichier (nouveau jour) : on termine l'ancien
+            if name in names:
+                old, _ = await self._read(api, name, offset)
+                lines += old
+            name, offset = newest["Name"], 0
+        new_lines, offset = await self._read(api, name, offset)
+        lines += new_lines
+        self.state.update(log_name=name, offset=offset)
+        self.manager.async_schedule_save()
+
+        for line in lines:
+            match = JELLYFIN_DENIED.search(line)
+            if not match or not (ip := find_ip(match.group("ip"))):
                 continue
-            when = dt_util.parse_datetime(entry.get("Date", "")) or dt_util.utcnow()
-            await self.manager.async_record(ip, self.name, "failed", when=when, source_id=self.id)
+            await self.manager.async_record(ip, self.name, "failed", when=parse_log_time(line), source_id=self.id)
+
+    @staticmethod
+    async def _read(api: JellyfinApi, name: str, offset: int) -> tuple[list[str], int]:
+        data = await api.async_log_content(name)
+        if len(data) < offset:
+            offset = 0  # fichier recréé
+        chunk = data[offset:]
+        end = chunk.rfind(b"\n") + 1
+        return chunk[:end].decode("utf-8", "replace").splitlines(), offset + end
 
 
-async def fetch_jellyfin_entries(
-    hass: HomeAssistant, url: str, api_key: str, verify_ssl: bool = True
-) -> list[dict[str, Any]]:
-    """Récupère les 100 dernières entrées du journal d'activité de Jellyfin."""
-    session = async_get_clientsession(hass, verify_ssl=verify_ssl)
-    headers = {
-        "Authorization": f'MediaBrowser Token="{api_key}"',
-        "X-Emby-Token": api_key,
-    }
-    async with asyncio.timeout(15):
-        resp = await session.get(
-            f"{url.rstrip('/')}/System/ActivityLog/Entries",
-            params={"startIndex": 0, "limit": 100},
-            headers=headers,
-        )
-        resp.raise_for_status()
-        data = await resp.json()
-    return data.get("Items", [])
+class JellyfinApi:
+    """Accès minimal à l'API d'administration de Jellyfin."""
+
+    def __init__(self, hass: HomeAssistant, url: str, api_key: str, verify_ssl: bool = True) -> None:
+        self._session = async_get_clientsession(hass, verify_ssl=verify_ssl)
+        self._url = url.rstrip("/")
+        self._headers = {
+            "Authorization": f'MediaBrowser Token="{api_key}"',
+            "X-Emby-Token": api_key,
+        }
+
+    async def async_log_files(self) -> list[dict[str, Any]]:
+        """Fichiers journaux du serveur, le plus récent d'abord."""
+        async with asyncio.timeout(15):
+            resp = await self._session.get(f"{self._url}/System/Logs", headers=self._headers)
+            resp.raise_for_status()
+            files = await resp.json()
+        files = [f for f in files if str(f.get("Name", "")).lower().startswith("log_")] or files
+        return sorted(files, key=lambda f: f.get("DateModified") or "", reverse=True)
+
+    async def async_log_content(self, name: str) -> bytes:
+        async with asyncio.timeout(60):
+            resp = await self._session.get(
+                f"{self._url}/System/Logs/Log", params={"name": name}, headers=self._headers
+            )
+            resp.raise_for_status()
+            return await resp.read()
+
+
+JELLYFIN_DENIED = re.compile(r"Authentication request (?:for .*? )?has been denied.*?\(IP: (?P<ip>[^)]+)\)")
+
+
+def parse_log_time(line: str) -> datetime | None:
+    """Date en tête de ligne, interprétée dans le fuseau de HA si besoin."""
+    if not (ts := _LOG_TS.search(line)):
+        return None
+    parsed = dt_util.parse_datetime(ts.group(1).replace(" ", "T"))
+    if parsed and parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt_util.get_default_time_zone())
+    return parsed
 
 
 # ------------------------------------------------------------------ Journaux
@@ -278,13 +322,9 @@ class LogFileSource(Source):
                 break
             if not reason or not ip:
                 continue
-            when = None
-            if ts := _LOG_TS.search(line):
-                parsed = dt_util.parse_datetime(ts.group(1).replace(" ", "T"))
-                if parsed and parsed.tzinfo is None:
-                    parsed = parsed.replace(tzinfo=dt_util.get_default_time_zone())
-                when = parsed
-            await self.manager.async_record(ip, self.name, reason, when=when, source_id=self.id)
+            await self.manager.async_record(
+                ip, self.name, reason, when=parse_log_time(line), source_id=self.id
+            )
 
 
 SOURCE_CLASSES: dict[str, type[Source]] = {

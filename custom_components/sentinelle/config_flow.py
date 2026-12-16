@@ -66,7 +66,7 @@ from .const import (
     SOURCE_VAULTWARDEN,
 )
 from .manager import parse_networks
-from .sources import JELLYFIN_LOG_REGEX, fetch_jellyfin_entries
+from .sources import JELLYFIN_LOG_REGEX, JellyfinApi
 
 CONF_WATCH_HA = "watch_homeassistant"
 
@@ -218,10 +218,10 @@ class SentinelleOptionsFlow(OptionsFlow):
         errors: dict[str, str] = {}
         if user_input is not None:
             try:
-                await fetch_jellyfin_entries(
+                await JellyfinApi(
                     self.hass, user_input[CONF_URL], user_input[CONF_API_KEY],
                     user_input.get(CONF_VERIFY_SSL, True),
-                )
+                ).async_log_files()
             except aiohttp.ClientResponseError as err:
                 errors["base"] = "invalid_auth" if err.status in (401, 403) else "cannot_connect"
             except (aiohttp.ClientError, TimeoutError, ValueError):

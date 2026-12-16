@@ -10,7 +10,7 @@ Elle reprend la solution « maison » (YAML, script Python, capteur command_line
 
 - **Sources ajoutables à volonté**
   - **Home Assistant** : échecs de connexion et IP bannies, captés directement (aucune automatisation à écrire).
-  - **Jellyfin** : lecture du journal d'activité **par l'API** (URL + clé API). Pas de partage réseau, pas de modification du conteneur.
+  - **Jellyfin** : lecture du journal serveur **par l'API** (URL + clé API administrateur). Pas de partage réseau, pas de modification du conteneur. Jellyfin n'inscrit pas les mauvais mots de passe dans son « journal d'activité », c'est pourquoi Sentinelle lit son fichier journal via `/System/Logs`.
   - **Bitwarden / Vaultwarden** : lecture du fichier journal. Classe les refus en mot de passe, double authentification ou jeton admin.
   - **Autre journal** : n'importe quel fichier et une expression régulière (Ubooquity, nginx, journal Jellyfin…).
   - **Service `sentinelle.record_attempt`** : pour injecter une tentative depuis une automatisation (DSM via syslog, etc.).
