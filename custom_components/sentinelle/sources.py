@@ -18,7 +18,9 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_ALLOWED_SENDERS,
     CONF_API_KEY,
+    CONF_PORT,
     CONF_PATH,
     CONF_REGEX,
     CONF_SCAN_INTERVAL,
@@ -28,12 +30,14 @@ from .const import (
     CONF_URL,
     CONF_VERIFY_SSL,
     DEFAULT_SCAN_INTERVAL,
+    DEFAULT_SYSLOG_PORT,
     REASON_2FA,
     REASON_ADMIN,
     REASON_BANNED,
     SOURCE_HOMEASSISTANT,
     SOURCE_JELLYFIN,
     SOURCE_LOGFILE,
+    SOURCE_SYSLOG,
     SOURCE_VAULTWARDEN,
 )
 
@@ -127,7 +131,9 @@ class HomeAssistantSource(Source):
                 continue
             reason = REASON_BANNED if notif_id == "ip-ban" else "failed"
             self.hass.async_create_task(
-                self.manager.async_record(ip, self.name, reason, source_id=self.id)
+                self.manager.async_record(
+                    ip, self.name, reason, source_id=self.id, track_ban=False
+                )
             )
             if notif_id == "ip-ban":
                 self.hass.async_create_task(self._sync_bans())
@@ -327,11 +333,80 @@ class LogFileSource(Source):
             )
 
 
+
+# ------------------------------------------------------------------ Syslog
+# Messages du Centre des journaux de Synology DSM (connexion et blocage auto)
+DSM_FAILED = re.compile(
+    r"User \[[^\]]*\] from \[(?P<ip>[^\]]+)\] failed to log in via \[(?P<via>[^\]]+)\]"
+)
+DSM_BLOCKED = re.compile(r"Host \[(?P<ip>[^\]]+)\] was blocked via \[(?P<via>[^\]]+)\]")
+
+
+def parse_dsm_message(text: str) -> tuple[str, str, str] | None:
+    """Renvoie (ip, protocole, motif) pour une ligne DSM utile, sinon None."""
+    if m := DSM_FAILED.search(text):
+        return m.group("ip"), m.group("via"), "failed"
+    if m := DSM_BLOCKED.search(text):
+        return m.group("ip"), m.group("via"), REASON_BANNED
+    return None
+
+
+class _SyslogProtocol(asyncio.DatagramProtocol):
+    def __init__(self, source: SyslogSource) -> None:
+        self.source = source
+
+    def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
+        self.source.handle_datagram(data, addr[0])
+
+
+class SyslogSource(Source):
+    """Reçoit les journaux envoyés en syslog (UDP), par exemple par Synology DSM."""
+
+    _transport: asyncio.DatagramTransport | None = None
+
+    async def async_start(self) -> None:
+        from .manager import parse_networks
+
+        self.allowed = parse_networks(self.conf.get(CONF_ALLOWED_SENDERS))
+        port = int(self.conf.get(CONF_PORT, DEFAULT_SYSLOG_PORT))
+        self._transport, _ = await self.hass.loop.create_datagram_endpoint(
+            lambda: _SyslogProtocol(self), local_addr=("0.0.0.0", port)
+        )
+        self._unsubs.append(self._close)
+
+    @callback
+    def _close(self) -> None:
+        if self._transport:
+            self._transport.close()
+            self._transport = None
+
+    @callback
+    def handle_datagram(self, data: bytes, sender: str) -> None:
+        if self.allowed:
+            try:
+                addr = ipaddress.ip_address(sender)
+            except ValueError:
+                return
+            if not any(addr in net for net in self.allowed):
+                return
+        for line in data.decode("utf-8", "replace").splitlines():
+            if not (found := parse_dsm_message(line)):
+                continue
+            ip, via, reason = found
+            if not (ip := find_ip(ip)):
+                continue
+            service = self.name if via.upper() == "DSM" else f"{self.name} · {via}"
+            self.hass.async_create_task(
+                self.manager.async_record(ip, service, reason, host=via, source_id=self.id)
+            )
+
+
 SOURCE_CLASSES: dict[str, type[Source]] = {
     SOURCE_HOMEASSISTANT: HomeAssistantSource,
     SOURCE_JELLYFIN: JellyfinSource,
     SOURCE_VAULTWARDEN: LogFileSource,
     SOURCE_LOGFILE: LogFileSource,
+    SOURCE_SYSLOG: SyslogSource,
 }
 
 

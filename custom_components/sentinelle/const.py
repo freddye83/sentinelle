@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Final
 
 DOMAIN: Final = "sentinelle"
-VERSION: Final = "0.2.0"
+VERSION: Final = "0.3.0"
 
 PLATFORMS: Final = ["sensor", "switch", "button"]
 
@@ -44,16 +44,21 @@ CONF_VERIFY_SSL: Final = "verify_ssl"
 CONF_PATH: Final = "path"
 CONF_REGEX: Final = "regex"
 CONF_SCAN_INTERVAL: Final = "scan_interval"
+CONF_PORT: Final = "port"
+CONF_ALLOWED_SENDERS: Final = "allowed_senders"
+DEFAULT_SYSLOG_PORT: Final = 5514
 
 SOURCE_HOMEASSISTANT: Final = "homeassistant"
 SOURCE_JELLYFIN: Final = "jellyfin"
 SOURCE_VAULTWARDEN: Final = "vaultwarden"
 SOURCE_LOGFILE: Final = "logfile"
+SOURCE_SYSLOG: Final = "syslog"
 SOURCE_TYPES: Final = [
     SOURCE_HOMEASSISTANT,
     SOURCE_JELLYFIN,
     SOURCE_VAULTWARDEN,
     SOURCE_LOGFILE,
+    SOURCE_SYSLOG,
 ]
 DEFAULT_SCAN_INTERVAL: Final = 60
 

@@ -48,7 +48,8 @@
           "add_jellyfin": "Ajouter Jellyfin (API)",
           "add_vaultwarden": "Ajouter Bitwarden / Vaultwarden (journal)",
           "add_logfile": "Ajouter un autre journal",
-          "remove_source": "Retirer des sources"
+          "remove_source": "Retirer des sources",
+          "add_syslog": "Ajouter Synology DSM (syslog)"
         }
       },
       "general": {
@@ -106,6 +107,19 @@
         "data": {
           "sources": "Sources à retirer"
         }
+      },
+      "add_syslog": {
+        "title": "Synology DSM (syslog)",
+        "description": "Sentinelle écoute en UDP sur le port choisi. Dans DSM : Centre des journaux › Envoi des journaux, serveur = adresse de Home Assistant, même port, protocole UDP, format BSD (RFC 3164). Activez aussi les journaux de connexion dans Centre des journaux › Paramètres.",
+        "data": {
+          "name": "Nom affiché",
+          "port": "Port UDP",
+          "allowed_senders": "Expéditeurs autorisés"
+        },
+        "data_description": {
+          "allowed_senders": "Adresse du NAS (ex. 192.168.1.10). Vide : tout le monde peut envoyer.",
+          "port": "Au-dessus de 1024. 514 est souvent déjà pris."
+        }
       }
     },
     "error": {
@@ -115,7 +129,8 @@
       "invalid_auth": "Clé API refusée.",
       "file_not_found": "Fichier introuvable. Vérifiez le stockage réseau dans Paramètres > Système > Stockage.",
       "file_not_readable": "Fichier illisible (droits d'accès).",
-      "invalid_regex": "Expression régulière invalide."
+      "invalid_regex": "Expression régulière invalide.",
+      "port_in_use": "Ce port est déjà utilisé sur Home Assistant."
     }
   },
   "entity": {

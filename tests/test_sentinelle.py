@@ -91,6 +91,9 @@ async def test_options_logfile_vaultwarden(hass: HomeAssistant, tmp_path, aiocli
     entry = hass.config_entries.async_get_entry(entry.entry_id)
     manager = entry.runtime_data.manager
     source = [s for s in entry.runtime_data.sources if s.conf["type"] == "vaultwarden"][0]
+    await hass.async_block_till_done()
+    if "offset" not in source.state:
+        await source._poll()
     with log.open("a") as fh:
         fh.write("[2026-12-08 10:01:00.000][vaultwarden::api::identity][ERROR] Username or password is incorrect. Try again. IP: 9.9.9.9. Username: x.\n")
         fh.write("[2026-12-08 10:02:00.000][vaultwarden::api::identity][ERROR] Invalid TOTP code! Server time: 2026-12-08 10:02:00 UTC IP: 9.9.9.9\n")
@@ -142,3 +145,45 @@ async def test_jellyfin_source(hass: HomeAssistant, tmp_path, aioclient_mock):
     assert source.state["offset"] == body.rfind(b"\n") + 1
     await source._poll()
     assert len(manager.attempts) == 1
+
+
+def test_parse_dsm():
+    from custom_components.sentinelle.sources import parse_dsm_message
+
+    assert parse_dsm_message(
+        "<38>Jun  9 10:30:15 NAS Connection: User [admin] from [8.8.4.4] failed to log in via [DSM] due to authorization failure."
+    ) == ("8.8.4.4", "DSM", "failed")
+    assert parse_dsm_message("Security: Host [8.8.4.4] was blocked via [SSH].") == ("8.8.4.4", "SSH", "banned")
+    assert parse_dsm_message("System: User [admin] logged in from [1.2.3.4] via [DSM].") is None
+
+
+async def test_syslog_source(hass: HomeAssistant, tmp_path, aioclient_mock, socket_enabled):
+    import asyncio
+    import socket
+
+    aioclient_mock.get("https://ipwho.is/8.8.4.4?lang=fr", json=GEO)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    with patch("custom_components.sentinelle.add_extra_js_url"):
+        entry = await _setup(hass, tmp_path)
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "add_syslog"})
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"name": "DSM", "port": port, "allowed_senders": ["127.0.0.1"]})
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        await hass.async_block_till_done()
+    entry = hass.config_entries.async_get_entry(entry.entry_id)
+    manager = entry.runtime_data.manager
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.sendto(b"<38>Dec 17 10:00:00 NAS Connection: User [admin] from [8.8.4.4] failed to log in via [DSM] due to authorization failure.", ("127.0.0.1", port))
+        s.sendto(b"<38>Dec 17 10:00:05 NAS Security: Host [8.8.4.4] was blocked via [SSH].", ("127.0.0.1", port))
+    for _ in range(50):
+        await asyncio.sleep(0.02)
+        await hass.async_block_till_done()
+        if len(manager.attempts) == 2:
+            break
+    assert sorted((a["service"], a["reason"]) for a in manager.attempts) == [("DSM", "failed"), ("DSM · SSH", "banned")]
+    assert "8.8.4.4" in manager.banned
+    assert "8.8.4.4" not in manager.ha_bans
+    assert await hass.config_entries.async_unload(entry.entry_id)

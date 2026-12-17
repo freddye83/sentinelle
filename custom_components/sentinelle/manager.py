@@ -79,7 +79,8 @@ class SentinelleManager:
             hass, STORAGE_VERSION, STORAGE_KEY
         )
         self.attempts: list[dict[str, Any]] = []
-        self.banned: dict[str, str] = {}
+        self.ha_bans: dict[str, str] = {}
+        self.other_bans: dict[str, str] = {}
         self._geo_cache: dict[str, dict[str, Any]] = {}
         self._last_notified: dict[str, datetime] = {}
         self._lock = asyncio.Lock()
@@ -105,7 +106,8 @@ class SentinelleManager:
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
         self.attempts = data.get("attempts", [])
-        self.banned = data.get("banned", {})
+        self.ha_bans = data.get("banned", {})
+        self.other_bans = data.get("other_bans", {})
         self._geo_cache = data.get("geo_cache", {})
         self.alerts_enabled = data.get("alerts_enabled", True)
         self.source_state = data.get("source_state", {})
@@ -114,7 +116,8 @@ class SentinelleManager:
     def _data_to_save(self) -> dict[str, Any]:
         return {
             "attempts": self.attempts,
-            "banned": self.banned,
+            "banned": self.ha_bans,
+            "other_bans": self.other_bans,
             "geo_cache": self._geo_cache,
             "alerts_enabled": self.alerts_enabled,
             "source_state": self.source_state,
@@ -189,6 +192,7 @@ class SentinelleManager:
         host: str | None = None,
         when: datetime | None = None,
         source_id: str | None = None,
+        track_ban: bool = True,
     ) -> dict[str, Any] | None:
         """Enregistre une tentative. Point d'entrée commun à toutes les sources."""
         ip = ip.strip().strip("[]")
@@ -211,8 +215,8 @@ class SentinelleManager:
             }
             self.attempts.insert(0, attempt)
             del self.attempts[self.history_size :]
-            if reason == REASON_BANNED:
-                self.banned[ip] = attempt["time"]
+            if reason == REASON_BANNED and track_ban:
+                self.other_bans[ip] = attempt["time"]
 
         self.async_schedule_save()
         self.hass.bus.async_fire(EVENT_ATTEMPT, attempt)
@@ -221,17 +225,23 @@ class SentinelleManager:
             await self._async_notify(attempt)
         return attempt
 
+    @property
+    def banned(self) -> dict[str, str]:
+        """IP bannies par HA (ip_bans.yaml) et bloquées par d'autres sources."""
+        return {**self.other_bans, **self.ha_bans}
+
     @callback
     def async_set_banned(self, bans: dict[str, str]) -> None:
         """Synchronise la liste des IP bannies par HA (ip_bans.yaml)."""
-        if bans != self.banned:
-            self.banned = bans
+        if bans != self.ha_bans:
+            self.ha_bans = bans
             self.async_schedule_save()
             async_dispatcher_send(self.hass, SIGNAL_UPDATED)
 
     async def async_reset(self) -> None:
         """Vide l'historique affiché (ne lève pas les bannissements de HA)."""
         self.attempts = []
+        self.other_bans = {}
         self._last_notified = {}
         await self.async_save_now()
         async_dispatcher_send(self.hass, SIGNAL_UPDATED)

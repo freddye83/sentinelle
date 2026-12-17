@@ -48,7 +48,8 @@
           "add_jellyfin": "Add Jellyfin (API)",
           "add_vaultwarden": "Add Vaultwarden (log file)",
           "add_logfile": "Add another log file",
-          "remove_source": "Remove sources"
+          "remove_source": "Remove sources",
+          "add_syslog": "Add Synology DSM (syslog)"
         }
       },
       "general": {
@@ -106,6 +107,19 @@
         "data": {
           "sources": "Sources to remove"
         }
+      },
+      "add_syslog": {
+        "title": "Synology DSM (syslog)",
+        "description": "Sentinelle listens on UDP on the chosen port. In DSM: Log Center › Log Sending, server = Home Assistant address, same port, UDP, BSD format (RFC 3164).",
+        "data": {
+          "name": "Display name",
+          "port": "UDP port",
+          "allowed_senders": "Allowed senders"
+        },
+        "data_description": {
+          "allowed_senders": "NAS address. Empty: anyone may send.",
+          "port": "Above 1024. 514 is often already in use."
+        }
       }
     },
     "error": {
@@ -115,7 +129,8 @@
       "invalid_auth": "API key rejected.",
       "file_not_found": "File not found. Check network storage in Settings > System > Storage.",
       "file_not_readable": "File not readable (permissions).",
-      "invalid_regex": "Invalid regular expression."
+      "invalid_regex": "Invalid regular expression.",
+      "port_in_use": "This port is already in use on Home Assistant."
     }
   },
   "entity": {

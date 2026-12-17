@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import socket
 from typing import Any
 import uuid
 
@@ -38,6 +39,7 @@ from homeassistant.helpers.selector import (
 )
 
 from .const import (
+    CONF_ALLOWED_SENDERS,
     CONF_API_KEY,
     CONF_HISTORY_SIZE,
     CONF_IGNORED_IPS,
@@ -46,6 +48,7 @@ from .const import (
     CONF_NOTIFY_SERVICE,
     CONF_NOTIFY_THROTTLE,
     CONF_PATH,
+    CONF_PORT,
     CONF_REGEX,
     CONF_SCAN_INTERVAL,
     CONF_SOURCE_ID,
@@ -59,10 +62,12 @@ from .const import (
     DEFAULT_LOCAL_NETWORKS,
     DEFAULT_NOTIFY_THROTTLE,
     DEFAULT_SCAN_INTERVAL,
+    DEFAULT_SYSLOG_PORT,
     DOMAIN,
     SOURCE_HOMEASSISTANT,
     SOURCE_JELLYFIN,
     SOURCE_LOGFILE,
+    SOURCE_SYSLOG,
     SOURCE_VAULTWARDEN,
 )
 from .manager import parse_networks
@@ -131,6 +136,15 @@ def _validate_general(user_input: dict[str, Any]) -> dict[str, str]:
     return errors
 
 
+def _udp_port_free(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        try:
+            sock.bind(("0.0.0.0", port))
+        except OSError:
+            return False
+    return True
+
+
 def _new_source(source_type: str, data: dict[str, Any]) -> dict[str, Any]:
     return {CONF_SOURCE_ID: uuid.uuid4().hex[:8], CONF_SOURCE_TYPE: source_type, **data}
 
@@ -186,7 +200,7 @@ class SentinelleOptionsFlow(OptionsFlow):
         return self.async_create_entry(data={**self._options, CONF_SOURCES: sources})
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        menu = ["general", "add_jellyfin", "add_vaultwarden", "add_logfile"]
+        menu = ["general", "add_jellyfin", "add_vaultwarden", "add_syslog", "add_logfile"]
         if not any(s[CONF_SOURCE_TYPE] == SOURCE_HOMEASSISTANT for s in self._sources):
             menu.append("add_homeassistant")
         if self._sources:
@@ -281,6 +295,34 @@ class SentinelleOptionsFlow(OptionsFlow):
             "add_logfile", SOURCE_LOGFILE, user_input,
             "Mon service", "/share/logs_nas/service.log", True,
         )
+
+
+    async def async_step_add_syslog(self, user_input=None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            port = int(user_input[CONF_PORT])
+            user_input[CONF_PORT] = port
+            senders = [v.strip() for v in user_input.get(CONF_ALLOWED_SENDERS) or [] if v.strip()]
+            user_input[CONF_ALLOWED_SENDERS] = senders
+            if len(parse_networks(senders)) != len(senders):
+                errors[CONF_ALLOWED_SENDERS] = "invalid_network"
+            elif any(s.get(CONF_PORT) == port for s in self._sources if s[CONF_SOURCE_TYPE] == SOURCE_SYSLOG):
+                errors[CONF_PORT] = "port_in_use"
+            elif not await self.hass.async_add_executor_job(_udp_port_free, port):
+                errors[CONF_PORT] = "port_in_use"
+            if not errors:
+                return self._save_sources([*self._sources, _new_source(SOURCE_SYSLOG, user_input)])
+        defaults = user_input or {}
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_SOURCE_NAME, default=defaults.get(CONF_SOURCE_NAME, "DSM")): _TEXT,
+                vol.Required(CONF_PORT, default=defaults.get(CONF_PORT, DEFAULT_SYSLOG_PORT)): NumberSelector(
+                    NumberSelectorConfig(min=1024, max=65535, mode=NumberSelectorMode.BOX)
+                ),
+                vol.Optional(CONF_ALLOWED_SENDERS, default=defaults.get(CONF_ALLOWED_SENDERS, [])): _LIST,
+            }
+        )
+        return self.async_show_form(step_id="add_syslog", data_schema=schema, errors=errors)
 
     async def async_step_remove_source(self, user_input=None) -> ConfigFlowResult:
         if user_input is not None:

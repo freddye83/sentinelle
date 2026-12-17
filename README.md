@@ -14,6 +14,7 @@ Elle reprend la solution « maison » (YAML, script Python, capteur command_line
   - **Home Assistant** : échecs de connexion et IP bannies, captés directement (aucune automatisation à écrire).
   - **Jellyfin** : lecture du journal serveur **par l'API** (URL + clé API administrateur). Pas de partage réseau, pas de modification du conteneur. Jellyfin n'inscrit pas les mauvais mots de passe dans son « journal d'activité », c'est pourquoi Sentinelle lit son fichier journal via `/System/Logs`.
   - **Bitwarden / Vaultwarden** : lecture du fichier journal. Classe les refus en mot de passe, double authentification ou jeton admin.
+  - **Synology DSM (syslog)** : Sentinelle reçoit les journaux envoyés par le Centre des journaux de DSM (UDP). Échecs de connexion DSM, SSH, FTP, SMB… et blocages automatiques (« Host … was blocked »).
   - **Autre journal** : n'importe quel fichier et une expression régulière (Ubooquity, nginx, journal Jellyfin…).
   - **Service `sentinelle.record_attempt`** : pour injecter une tentative depuis une automatisation (DSM via syslog, etc.).
 - **Classement** des adresses : réseau local, VPN, extérieur. Plages réglables. Les adresses locales et VPN ne sont ni localisées ni signalées.
@@ -42,6 +43,7 @@ Indiquez vos plages locales et VPN et vos entités de notification. Le reste se 
 | Réglages généraux | Plages réseau, notifications, délai entre alertes, taille de l'historique |
 | Ajouter Jellyfin (API) | URL (ex. `http://192.168.0.10:8096`) et clé API |
 | Ajouter Bitwarden / Vaultwarden | Chemin du journal (ex. `/share/logs_nas/vaultwarden/vaultwarden.log`) |
+| Ajouter Synology DSM (syslog) | Port UDP (5514 par défaut) et adresse du NAS autorisée à envoyer |
 | Ajouter un autre journal | Chemin + expression régulière avec un groupe `(?P<ip>…)` |
 | Retirer des sources | Coche les sources à supprimer |
 
@@ -77,6 +79,16 @@ Une intégration ne peut pas modifier ces réglages à votre place.
    ```
 2. **Jellyfin** : Tableau de bord › Réseau › **Proxys connus** : ajoutez l'adresse du reverse proxy. Créez une clé dans Tableau de bord › **Clés API**.
 3. **Vaultwarden** (seulement si vous le surveillez) : le conteneur doit écrire un fichier journal (`LOG_FILE=/logs/vaultwarden.log`, `LOG_LEVEL=warn`) dans un dossier que HA peut lire. Le plus simple : un dossier partagé dédié, en lecture seule pour un utilisateur dédié, monté dans HA via **Paramètres › Système › Stockage › Ajouter un stockage réseau** (usage « Partage »). Il apparaît alors sous `/share/<nom>`.
+
+### Synology DSM
+1. Dans Sentinelle : **Configurer › Ajouter Synology DSM (syslog)**, port `5514`, expéditeur autorisé = adresse du NAS.
+2. Dans DSM : **Centre des journaux › Envoi des journaux**
+   - cocher « Envoyer les journaux à un serveur syslog »
+   - serveur = adresse locale de Home Assistant, port `5514`, protocole **UDP**, format **BSD (RFC 3164)**
+   - dans **Types de journaux**, cocher au moins **Connexion**.
+3. Faire un essai de mauvais mot de passe sur DSM : la ligne « DSM » apparaît aussitôt.
+
+Les IP bloquées par le **blocage automatique** de DSM apparaissent comme « Bannie ». Vider l'historique ne les débloque pas dans DSM.
 
 ## Migrer depuis la solution maison
 
