@@ -154,6 +154,9 @@ def test_parse_dsm():
         "<38>Jun  9 10:30:15 NAS Connection: User [admin] from [8.8.4.4] failed to log in via [DSM] due to authorization failure."
     ) == ("8.8.4.4", "DSM", "failed")
     assert parse_dsm_message("Security: Host [8.8.4.4] was blocked via [SSH].") == ("8.8.4.4", "SSH", "banned")
+    assert parse_dsm_message(
+        "User [dfdgs] from [8.8.4.4] failed to sign in to [DSM] via [password] due to authorization failure."
+    ) == ("8.8.4.4", "DSM", "failed")
     assert parse_dsm_message("System: User [admin] logged in from [1.2.3.4] via [DSM].") is None
 
 

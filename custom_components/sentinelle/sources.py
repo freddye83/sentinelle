@@ -336,18 +336,21 @@ class LogFileSource(Source):
 
 # ------------------------------------------------------------------ Syslog
 # Messages du Centre des journaux de Synology DSM (connexion et blocage auto)
+# DSM 6/7.0 : « failed to log in via [DSM] »
+# DSM 7.2   : « failed to sign in to [DSM] via [password] »
 DSM_FAILED = re.compile(
-    r"User \[[^\]]*\] from \[(?P<ip>[^\]]+)\] failed to log in via \[(?P<via>[^\]]+)\]"
+    r"User \[[^\]]*\] from \[(?P<ip>[^\]]+)\] failed to "
+    r"(?:log in via \[(?P<via>[^\]]+)\]|sign in to \[(?P<svc>[^\]]+)\](?: via \[(?P<method>[^\]]+)\])?)"
 )
-DSM_BLOCKED = re.compile(r"Host \[(?P<ip>[^\]]+)\] was blocked via \[(?P<via>[^\]]+)\]")
+DSM_BLOCKED = re.compile(r"Host \[(?P<ip>[^\]]+)\] (?:was|has been) blocked(?: via \[(?P<via>[^\]]+)\])?")
 
 
 def parse_dsm_message(text: str) -> tuple[str, str, str] | None:
-    """Renvoie (ip, protocole, motif) pour une ligne DSM utile, sinon None."""
+    """Renvoie (ip, service DSM visé, motif) pour une ligne DSM utile, sinon None."""
     if m := DSM_FAILED.search(text):
-        return m.group("ip"), m.group("via"), "failed"
+        return m.group("ip"), m.group("via") or m.group("svc") or "DSM", "failed"
     if m := DSM_BLOCKED.search(text):
-        return m.group("ip"), m.group("via"), REASON_BANNED
+        return m.group("ip"), m.group("via") or "DSM", REASON_BANNED
     return None
 
 
@@ -382,12 +385,18 @@ class SyslogSource(Source):
 
     @callback
     def handle_datagram(self, data: bytes, sender: str) -> None:
+        # Diagnostic : dernier message reçu, visible dans les attributs
+        self.state["received"] = self.state.get("received", 0) + 1
+        self.state["last_received"] = dt_util.utcnow().isoformat()
+        self.state["last_sender"] = sender
+        self.state["last_message"] = data[:300].decode("utf-8", "replace")
         if self.allowed:
             try:
                 addr = ipaddress.ip_address(sender)
             except ValueError:
                 return
             if not any(addr in net for net in self.allowed):
+                self.state["rejected_sender"] = sender
                 return
         for line in data.decode("utf-8", "replace").splitlines():
             if not (found := parse_dsm_message(line)):

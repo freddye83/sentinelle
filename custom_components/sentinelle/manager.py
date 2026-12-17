@@ -332,6 +332,7 @@ class SentinelleManager:
             "banned": self.banned,
             "stats": self.stats(),
             "alerts_enabled": self.alerts_enabled,
+            "sources": self.source_state,
             "home": {
                 "latitude": self.hass.config.latitude,
                 "longitude": self.hass.config.longitude,
